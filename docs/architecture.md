@@ -22,6 +22,7 @@
 | Presentation safety | HTML escaping, CSP, atomic per-file output. |
 | IDS review | Strict aggregate alert schema from approved sources; no independent detection claim. |
 | Transactional persistence | Single-scope SQLite publication, idempotent replay, verified export. |
+| Input origin authentication | Verified-job HMAC with operator-provisioned key, authenticated scope and byte snapshot; no hardware-backed or individual identity guarantee. |
 | Availability | Bounded rows/line size; controlled error exits on invalid inputs. |
 
 ## Known operational gaps

@@ -4,6 +4,14 @@ A defensive, analyst-in-the-loop traffic review framework for traditional distri
 
 This repository implements a bounded offline reference core. It is not a production-certified intrusion prevention system, a live traffic interceptor, an offensive toolkit, or an autonomous enforcement system. No component scans networks, executes traffic, changes access controls, calls external systems, or deploys policies. All usage must be limited to systems and data that the operator is authorized to monitor.
 
+## Release 0.3 — verified security review jobs
+
+The new verified-job entrypoint authenticates local aggregate input bundles with a shared-key HMAC-SHA-256 manifest, copies exactly the authenticated bytes into a private temporary directory, validates the defensive inputs, runs the bounded review workflow and commits a complete report bundle to the local archive. It rejects mismatched scopes, malformed manifests, altered artifacts and missing files before publishing a review.
+
+This adds a production-oriented trusted-data boundary to the existing offline reference implementation. It does not constitute an independently audited or complete production IDS. Upstream sensor validation, real-time detection and prevention, organization-wide access control, key lifecycle management, disaster recovery and live infrastructure integrations remain separately owned responsibilities.
+
+For the complete verified-job design, deployment model and threat boundaries, see [Production review architecture](docs/production-review.md).
+
 ## Release 0.2 — intrusion-detection alert review
 
 The platform now implements the **analyst-facing portion of an agentic intrusion detection system (IDS)**. It accepts redacted aggregate alerts from existing approved network, endpoint, identity, application and AI-agent security products, correlates them at service level, presents their reported classifications, and routes observations through the same controlled review and improvement workflow.
@@ -24,6 +32,8 @@ This is a production-oriented **offline IDS review component**, not a complete r
 - [Production architecture and deployment boundaries](#production-architecture-and-deployment-boundaries)
 - [IDS alert analysis](#ids-alert-analysis)
 - [Durable archive and verification](#durable-archive-and-verification)
+- [Verified production-style review job](#verified-production-style-review-job)
+- [Production review architecture](docs/production-review.md)
 - [Operations and deployment checklist](docs/operations.md)
 - [Validation and testing](#validation-and-testing)
 - [Limitations](#limitations)
@@ -59,6 +69,9 @@ These are review aids, not diagnoses or automatically enforced security decision
 | Telemetry quality | Observed service coverage, dropped telemetry and alert totals | Tested |
 | Provenance context | Inventory/runbook SHA-256 digests and framework version | Tested |
 | Transactional archive | Scoped SQLite archive, idempotent publication and verification | Tested |
+| Input authentication | Shared-key HMAC-SHA-256 manifest, bounded artifacts, scope verification | Tested on local POSIX host |
+| Verified job | Authenticate, stage, parse, review, archive, export | Tested with synthetic input |
+| Output provenance | Authenticated input manifest identity recorded in the report | Tested |
 | Reporting | JSON and offline HTML | Tested |
 | Container | Non-root, network-independent batch entrypoint | Dockerfile included; image not built locally |
 | Kafka/Flink, vector database, live LLM, MCP gateway, enforcement | Architecture extension boundaries only | Not implemented |
@@ -71,7 +84,8 @@ These are review aids, not diagnoses or automatically enforced security decision
 flowchart TD
     A["Approved redacted aggregate exports"] --> B["Contract validation"]
     I["Approved pseudonymous service inventory"] --> B
-    IDS["Approved existing IDS aggregate alerts"] --> B
+    IDS["Approved existing IDS aggregate alerts"] --> AUTH["Verified-job manifest and snapshot"]
+    AUTH --> B
     B --> C["Traffic summary stage"]
     C --> D["Review triage stage"]
     D --> E["Graph-context and runbook stage"]
@@ -92,7 +106,7 @@ The workflow is a directed acyclic graph; a run has no autonomous feedback loop.
 
 | Plane | Responsibility |
 |---|---|
-| Data input | Authorized exports of aggregate counters; source authentication belongs to upstream collectors. |
+| Data input | Authorized aggregate exports; verified job authenticates a shared-key manifest. Sensor identity and export authorization remain upstream. |
 | Analytics | Validate and summarize bounded batches. |
 | Knowledge | Retrieve context from approved dependency inventory and curated local runbooks. |
 | Review | Categorize observations and incorporate analyst labels. |
@@ -310,6 +324,75 @@ Read operations use SQLite's read-only mode. New archive files are initially cre
 
 See [the operations guide](docs/operations.md) for readiness gates, archive recovery and operational responsibility.
 
+## Verified production-style review job
+
+The legacy `python -m sentinel` entrypoint remains available for local experimentation with approved aggregate data. It does not authenticate its inputs. The more restrictive `python -m sentinel.job` entrypoint is intended for a controlled offline review deployment.
+
+### Data path and state transitions
+
+```mermaid
+flowchart TD
+    A["Approved aggregate export directory"] --> B["Shared-key manifest authentication"]
+    K["Operator-provisioned protected key"] --> B
+    B --> C["Verify fixed artifact names, lengths and digests"]
+    C --> D["Private authenticated snapshot"]
+    D --> E["Strict schemas and inventory membership"]
+    E --> F["Traffic and IDS summaries"]
+    F --> G["Context, review, evaluation and improvement proposals"]
+    G --> H["Transactional archive"]
+    H --> I["Verify stored report bundle"]
+    I --> J["Export to content-addressed report directory"]
+    B -. rejection .-> X["No review publication"]
+    C -. rejection .-> X
+    E -. rejection .-> X
+```
+
+A failure before archive publication produces no new report. If a projection fails after commit, the archive is the authoritative copy; an identical rerun is idempotent. The pipeline does not perform security actions against any service.
+
+### Authenticated export contract
+
+An export bundle is a protected directory with the following fixed names:
+
+| Required | File | Meaning |
+|---|---|---|
+| Yes | inventory.jsonl | Approved pseudonymous inventory |
+| Yes | windows.jsonl | Redacted aggregate traffic |
+| Optional | ids-alerts.jsonl | Redacted upstream alert counts |
+| Optional | feedback.jsonl | Reviewed finding labels |
+| Yes | manifest.json | Authenticated artifact metadata |
+
+The manifest binds its format, algorithm, scope, exact file names, byte lengths and SHA-256 digests. A shared-key HMAC authenticates its canonical representation. Files not declared in the manifest are ignored. The parser independently validates the content of successfully authenticated files.
+
+A protected 32-byte random secret must be provisioned by the organization's approved key-management process and separately provided to the authorized exporter and review worker. The repository does not ship credentials. Do not put the key in the export bundle, archive, logs, source control or public examples. Supported verified-job deployments use owner-private regular key files on POSIX filesystems.
+
+### Executing a verified review
+
+With an approved bundle directory and an already provisioned protected key, the authorized export process seals the fixed aggregate files:
+
+```bash
+python -m sentinel.attestation --bundle /approved/exports/demo --scope demo --key-file /protected/review.key seal --include-ids
+```
+
+Include `--include-feedback` only when the approved feedback file belongs to the same batch. The review worker verifies the bundle and archives the result:
+
+```bash
+python -m sentinel.job --bundle /approved/exports/demo --scope demo --key-file /protected/review.key --archive /protected/archive/reviews.sqlite3 --out /protected/reports
+```
+
+The command prints a successful record ID only after the archive and projection succeed. The report's input-attestation section identifies the manifest and scope. No secret is stored in the report.
+
+### Functions and security invariants
+
+- `sentinel.attestation.seal`: generate a bounded local artifact manifest for the approved export.
+- `sentinel.attestation.stage_verified`: authenticate the manifest and verify each fixed file while taking a private snapshot; parse only copies that matched.
+- `sentinel.job.execute`: run the fixed deterministic analytics stages against that snapshot, preserve manifest identity, publish through the archive and export the verified result.
+- `sentinel.archive`: authoritative content-addressed persistence and read-only digest verification.
+- No raw traffic fields, tool calls, live intrusion sensors or automated containment operations are accepted or executed.
+
+HMAC demonstrates knowledge of a shared secret and protects the authenticated bytes from unnoticed changes by parties without the key. It is not a digital signature, proof of the upstream alert's truth, authorization of a human analyst or freshness check. The archive itself still uses unkeyed integrity digests; the manifest ID in a report is a reference to the verified input, not cryptographic authentication of the output. Establish key rotation, independently managed access controls, external audit and retention before organizational use.
+
+See [production review design](docs/production-review.md) for trust boundaries, deployment prerequisites, failure handling and acceptance gates.
+
 ## Self-improvement and human review
 
 The improvement process is deliberately separated from enforcement:
@@ -360,6 +443,7 @@ References for design review:
 
 - [OWASP Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html)
 - [OWASP Input Validation Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Input_Validation_Cheat_Sheet.html)
+- [NIST Message Authentication Codes](https://csrc.nist.gov/projects/message-authentication-codes)
 
 ## Validation and testing
 
@@ -368,7 +452,7 @@ python -m unittest discover -s tests -v
 python -m compileall -q sentinel tests
 ```
 
-Tests cover summary totals, ordering invariance, graph context, schema errors, counter bounds, duplicate windows and keys, unknown dependencies, feedback joins, IDS alert normalization, archive integrity, duplicate/concurrent replay, database scope mismatch, export, HTML escaping and both CLIs. Optional LangGraph equivalence is skipped if the dependency is unavailable. No live system was monitored.
+Tests cover summary totals, ordering invariance, graph context, schema errors, counter bounds, duplicate windows and keys, unknown dependencies, feedback joins, IDS alert normalization, archive integrity, duplicate/concurrent replay, database scope mismatch, export, HTML escaping and both CLIs. Optional LangGraph equivalence is skipped if the dependency is unavailable. Verified-job regressions additionally cover altered manifests and artifacts, wrong keys and scopes, malformed authenticated telemetry, symlink rejection, private key file permissions, exact snapshot use and idempotent replay. No live system was monitored.
 
 ## Repository structure
 
@@ -380,11 +464,14 @@ sentinel/
   context.py        Approved graph inventory and runbooks
   ids.py            Upstream IDS aggregate normalization
   archive.py        Transactional scoped artifact archive
+  attestation.py    Authenticated local input manifests
+  job.py            Verified batch job and artifact publication
   workflow.py       Read-only analytics and evaluation stages
   report.py         JSON and HTML review output
 tests/
   test_framework.py Regression and integration tests
   test_ids_archive.py IDS and archive tests
+  test_verified_job.py Authenticated snapshot and job regressions
 examples/
   inventory.jsonl  Synthetic service inventory
   windows.jsonl    Synthetic aggregate traffic
@@ -393,6 +480,7 @@ examples/
 docs/
   architecture.md  Deployment and assurance considerations
   operations.md    Operational readiness checklist
+  production-review.md  Production-style trust model, architecture and operating procedures
 Dockerfile         Non-root reference batch container
 pyproject.toml     Package metadata and optional LangGraph dependency
 ```

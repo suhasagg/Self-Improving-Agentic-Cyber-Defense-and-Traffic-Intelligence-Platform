@@ -2,7 +2,7 @@
 
 ## Status and deployment scope
 
-The tested runtime is a local, read-only security review worker with a local transactional artifact archive. It is not a hosted SIEM, live IDS collector or IPS. This guide sets acceptance requirements for a controlled deployment; it does not assert those requirements have been fulfilled.
+The tested runtime is a local, read-only security review worker with a local transactional artifact archive and optional authenticated-input job. For a controlled deployment, use the verified-job entrypoint described in [production review architecture](production-review.md). It is not a hosted SIEM, live IDS collector or IPS. This guide sets acceptance requirements for a controlled deployment; it does not assert those requirements have been fulfilled.
 
 ## Ownership and responsibility
 
@@ -17,6 +17,9 @@ The tested runtime is a local, read-only security review worker with a local tra
 | Backup and recovery validation | Storage/operations owner |
 
 ## Deployment checklist
+
+- Provision a dedicated shared key through an approved process; keep it separate from input and archive storage. Verify private file ownership and permissions.
+- Define authenticated export ownership, key rotation, scope mapping and freshness requirements. The runtime verifies bytes but does not establish export recency.
 
 - Approve export purpose, data minimization, retention and scope.
 - Verify that upstream collectors preserve lawful logging provenance.

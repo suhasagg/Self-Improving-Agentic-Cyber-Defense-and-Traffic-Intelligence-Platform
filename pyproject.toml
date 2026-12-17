@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "sentinel-defense-review"
-version = "0.2.0"
+version = "0.3.0"
 description = "Offline defensive traffic review, contextual triage and analyst feedback"
 requires-python = ">=3.11"
 dependencies = []
@@ -14,6 +14,9 @@ graph = ["langgraph>=0.2,<2"]
 
 [project.scripts]
 sentinel-review = "sentinel.__main__:main"
+sentinel-attest = "sentinel.attestation:main"
+sentinel-verified-job = "sentinel.job:main"
+sentinel-archive = "sentinel.archive:main"
 
 [tool.setuptools.packages.find]
 include = ["sentinel*"]

@@ -11,3 +11,6 @@ reports/
 *.sqlite3-journal
 *.sqlite3-wal
 *.sqlite3-shm
+
+# Operator-managed secrets and local review data
+*.key
