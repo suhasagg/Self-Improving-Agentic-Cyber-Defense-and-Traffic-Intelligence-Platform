@@ -1,0 +1,4 @@
+{"window_id":"w1","minute":"2026-01-01T00:00:00Z","service":"demo_portal","requests":30,"denied":0,"errors":0,"dropped":0}
+{"window_id":"w2","minute":"2026-01-01T00:01:00Z","service":"demo_portal","requests":25,"denied":2,"errors":0,"dropped":0}
+{"window_id":"w3","minute":"2026-01-01T00:00:00Z","service":"demo_identity","requests":12,"denied":1,"errors":0,"dropped":0}
+{"window_id":"w4","minute":"2026-01-01T00:00:00Z","service":"demo_analysis","requests":8,"denied":0,"errors":1,"dropped":2}

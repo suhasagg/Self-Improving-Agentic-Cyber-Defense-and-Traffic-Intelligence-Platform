@@ -1,0 +1,3 @@
+{"service":"demo_portal","depends_on":["demo_identity","demo_analysis"]}
+{"service":"demo_identity","depends_on":[]}
+{"service":"demo_analysis","depends_on":[]}
