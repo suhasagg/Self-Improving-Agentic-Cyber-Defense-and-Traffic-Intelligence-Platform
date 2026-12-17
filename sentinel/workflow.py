@@ -8,14 +8,20 @@ import json
 from pathlib import Path
 from typing import TypedDict
 from .contracts import Feedback, InputError, Window, json_rows
-from .context import Inventory
+from .context import Inventory, RUNBOOKS
+from . import __version__
+from .ids import AlertWindow, summarize_alerts
 
 
 class State(TypedDict, total=False):
     windows: list[Window]
+    alerts: list[AlertWindow]
+    ids_summaries: list[dict]
     inventory: Inventory
     feedback: list[Feedback]
     batch_id: str
+    provenance: dict
+    data_quality: dict
     summaries: list[dict]
     findings: list[dict]
     evaluation: dict
@@ -49,7 +55,26 @@ def summarize(state: State) -> dict:
     for row in sorted(state["windows"], key=lambda w: (w.service, w.minute, w.window_id)):
         digest.update(json.dumps(asdict(row), sort_keys=True, separators=(",", ":")).encode())
         digest.update(b"\n")
-    return {"batch_id": digest.hexdigest(), "summaries": [dict(service=service, **summary) for service, summary in sorted(summaries.items())]}
+    # Keep legacy traffic-only IDs stable; bind combined batches to distinct
+    # canonical alert data whenever alerts are supplied.
+    alerts = state.get("alerts", [])
+    if alerts:
+        digest.update(b"IDS-AGGREGATES-v1\n")
+        for alert in sorted(alerts, key=lambda a: (a.service, a.minute, a.source_kind, a.category, a.severity, a.alert_id)):
+            digest.update(json.dumps(asdict(alert), sort_keys=True, separators=(",", ":")).encode())
+            digest.update(b"\n")
+    inventory = state["inventory"].services
+    inventory_bytes = json.dumps({service: sorted(deps) for service, deps in sorted(inventory.items())}, sort_keys=True, separators=(",", ":")).encode()
+    runbook_bytes = json.dumps(RUNBOOKS, sort_keys=True, separators=(",", ":")).encode()
+    provenance = {"framework_version": __version__, "inventory_sha256": hashlib.sha256(inventory_bytes).hexdigest(),
+                  "runbooks_sha256": hashlib.sha256(runbook_bytes).hexdigest(), "identity_not_authentication": True}
+    quality = {"inventory_services": len(inventory), "observed_services": len(summaries),
+               "observed_service_fraction": len(summaries) / len(inventory) if inventory else None,
+               "input_windows": len(state["windows"]), "reported_dropped": sum(w.dropped for w in state["windows"])}
+    quality.update({"ids_aggregate_rows": len(alerts), "reported_ids_alerts": sum(a.alerts for a in alerts)})
+    return {"batch_id": digest.hexdigest(), "provenance": provenance, "data_quality": quality,
+            "ids_summaries": summarize_alerts(alerts),
+            "summaries": [dict(service=service, **summary) for service, summary in sorted(summaries.items())]}
 
 
 def triage(state: State) -> dict:
@@ -62,6 +87,12 @@ def triage(state: State) -> dict:
             # Bind feedback to the exact canonical input batch.
             digest = hashlib.sha256(f"{state['batch_id']}:{service}:{category}".encode()).hexdigest()[:24]
             findings.append({"finding_id": f"f-{digest}", "service": service, "category": category, "observed_count": row[field], "status": "review_required"})
+    for row in state["ids_summaries"]:
+        service, category = row["service"], "ids_review"
+        digest = hashlib.sha256(f"{state['batch_id']}:{service}:{category}".encode()).hexdigest()[:24]
+        findings.append({"finding_id": f"f-{digest}", "service": service, "category": category,
+                         "observed_count": row["reported_alerts"], "status": "review_required",
+                         "evidence_type": "upstream_aggregate_only"})
     return {"findings": findings}
 
 

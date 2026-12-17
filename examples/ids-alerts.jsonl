@@ -1,0 +1,3 @@
+{"alert_id":"a1","minute":"2026-01-01T00:00:00Z","service":"demo_portal","source_kind":"network","category":"policy","severity":"medium","alerts":2}
+{"alert_id":"a2","minute":"2026-01-01T00:01:00Z","service":"demo_portal","source_kind":"application","category":"policy","severity":"low","alerts":1}
+{"alert_id":"a3","minute":"2026-01-01T00:00:00Z","service":"demo_identity","source_kind":"identity","category":"access","severity":"unknown","alerts":1}

@@ -6,6 +6,7 @@ from pathlib import Path
 from .contracts import InputError, exact, identifier, json_rows
 
 RUNBOOKS = {
+    "ids_review": ("RB-IDS", "Review existing intrusion-detection alerts, validate source provenance and document the analyst conclusion through the authorized incident process."),
     "policy_review": ("RB-POLICY", "Verify authorized business activity and review existing identity and access-control alerts with the service owner."),
     "availability_review": ("RB-AVAIL", "Review service health, capacity and recent approved changes using existing monitoring dashboards."),
     "telemetry_review": ("RB-LOG", "Validate telemetry completeness and collector health before making security conclusions."),

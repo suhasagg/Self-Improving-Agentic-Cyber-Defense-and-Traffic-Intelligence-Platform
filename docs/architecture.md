@@ -20,11 +20,13 @@
 | Feedback validation | Unknown/duplicate findings fail; review coverage is explicit. |
 | No autonomous action | No action tools, network clients, system policy writers or command runners in runtime. |
 | Presentation safety | HTML escaping, CSP, atomic per-file output. |
+| IDS review | Strict aggregate alert schema from approved sources; no independent detection claim. |
+| Transactional persistence | Single-scope SQLite publication, idempotent replay, verified export. |
 | Availability | Bounded rows/line size; controlled error exits on invalid inputs. |
 
 ## Known operational gaps
 
-The local batch process has no hosted authentication, authorization, streaming ingestion, tenant boundary, durable deduplication, state store, signed provenance, remote agent communication or high availability. Host filesystem permissions are the access boundary. Atomic file replacement prevents partial reads of a single report but not partial multi-file publication. The report digest is unkeyed and is not a signature.
+The local batch process has no hosted authentication, authorization, streaming ingestion, tenant boundary, durable ingestion deduplication, distributed state store, signed provenance, remote agent communication or high availability. Host filesystem permissions are the access boundary. Atomic file replacement prevents partial reads of a single report but not partial multi-file publication. The optional SQLite archive is the transactional authoritative artifact bundle. The report digest is unkeyed and is not a signature.
 
 Before using organization telemetry, a responsible owner must approve data handling, validate source provenance, define retention requirements, provision an isolated least-privilege runtime and establish an incident handling process. Review the outputs manually during a controlled pilot. Do not connect the reference runtime to a system action interface.
 

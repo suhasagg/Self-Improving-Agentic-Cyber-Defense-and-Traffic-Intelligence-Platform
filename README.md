@@ -4,6 +4,14 @@ A defensive, analyst-in-the-loop traffic review framework for traditional distri
 
 This repository implements a bounded offline reference core. It is not a production-certified intrusion prevention system, a live traffic interceptor, an offensive toolkit, or an autonomous enforcement system. No component scans networks, executes traffic, changes access controls, calls external systems, or deploys policies. All usage must be limited to systems and data that the operator is authorized to monitor.
 
+## Release 0.2 — intrusion-detection alert review
+
+The platform now implements the **analyst-facing portion of an agentic intrusion detection system (IDS)**. It accepts redacted aggregate alerts from existing approved network, endpoint, identity, application and AI-agent security products, correlates them at service level, presents their reported classifications, and routes observations through the same controlled review and improvement workflow.
+
+It also includes a transactional SQLite archive, artifact integrity verification, input provenance digests and telemetry quality metrics. The archive is scoped to one operator-approved pseudonymous domain per database. It does not collect raw packets, generate new intrusion-detection signatures, authenticate alert producers, independently detect attacks, or execute incident response actions.
+
+This is a production-oriented **offline IDS review component**, not a complete real-time production IDS or intrusion prevention system. The architecture below makes explicit what is implemented and where established upstream controls and authorized analyst processes remain necessary.
+
 ## Contents
 
 - [Purpose and use cases](#purpose-and-use-cases)
@@ -14,6 +22,9 @@ This repository implements a bounded offline reference core. It is not a product
 - [Run the framework](#run-the-framework)
 - [Self-improvement and human review](#self-improvement-and-human-review)
 - [Production architecture and deployment boundaries](#production-architecture-and-deployment-boundaries)
+- [IDS alert analysis](#ids-alert-analysis)
+- [Durable archive and verification](#durable-archive-and-verification)
+- [Operations and deployment checklist](docs/operations.md)
 - [Validation and testing](#validation-and-testing)
 - [Limitations](#limitations)
 
@@ -44,6 +55,10 @@ These are review aids, not diagnoses or automatically enforced security decision
 | LangGraph adapter | Optional StateGraph with identical stages | Included, optional dependency untested locally |
 | Evaluation | Human feedback, coverage and actionable review fraction | Tested |
 | Improvement queue | Pending documentation and test coverage proposals | Tested |
+| IDS alert review | Validated aggregate alerts, service grouping, source/label summaries | Tested |
+| Telemetry quality | Observed service coverage, dropped telemetry and alert totals | Tested |
+| Provenance context | Inventory/runbook SHA-256 digests and framework version | Tested |
+| Transactional archive | Scoped SQLite archive, idempotent publication and verification | Tested |
 | Reporting | JSON and offline HTML | Tested |
 | Container | Non-root, network-independent batch entrypoint | Dockerfile included; image not built locally |
 | Kafka/Flink, vector database, live LLM, MCP gateway, enforcement | Architecture extension boundaries only | Not implemented |
@@ -56,6 +71,7 @@ These are review aids, not diagnoses or automatically enforced security decision
 flowchart TD
     A["Approved redacted aggregate exports"] --> B["Contract validation"]
     I["Approved pseudonymous service inventory"] --> B
+    IDS["Approved existing IDS aggregate alerts"] --> B
     B --> C["Traffic summary stage"]
     C --> D["Review triage stage"]
     D --> E["Graph-context and runbook stage"]
@@ -64,6 +80,8 @@ flowchart TD
     E --> G
     G --> H["Improvement proposal stage"]
     H --> J["Read-only JSON and HTML report"]
+    J --> ARC["Optional local transactional archive"]
+    ARC --> VERIFY["Integrity verification / export"]
     J --> K["Authorized human analyst"]
     K --> F
 ```
@@ -79,7 +97,7 @@ The workflow is a directed acyclic graph; a run has no autonomous feedback loop.
 | Knowledge | Retrieve context from approved dependency inventory and curated local runbooks. |
 | Review | Categorize observations and incorporate analyst labels. |
 | Improvement | Create non-executable documentation/test coverage proposals for human review. |
-| Presentation | Render immutable-in-intent review artifacts. |
+| Presentation | Render review artifacts and optionally store an atomic archive bundle. |
 | Enforcement | External trusted access-control and security products; outside this implementation. |
 
 ### Example flow
@@ -139,11 +157,23 @@ Benign/uncertain reviews create documentation and regression-test review suggest
 
 The default engine uses a fixed serial stage sequence. The optional LangGraph engine constructs the same StateGraph with START/END and no tools or conditional execution loops. Neither engine uses an LLM.
 
-### 9. Output — `sentinel/report.py`
+### 9. IDS review adapter — `sentinel/ids.py`
 
-Creates deterministic JSON and an offline HTML dashboard, escaping displayed values and using a restrictive content security policy. Each output is written through an atomic replacement; the pair is not a transactional bundle. Use a fresh protected output directory for each run.
+Reads bounded, normalized alert aggregates from approved existing sensors. Source kind, category and upstream severity use closed enumerations. Input is deduplicated by record ID and service-minute/source/category/severity combination. Unknown services and raw fields are rejected. Service-level aggregation preserves observed counts and distinct source kinds without inferring a specific intrusion or attack path. The triage stage creates one additional IDS review finding for each service reporting alerts, with fixed review guidance.
 
-### 10. CLI — `sentinel/__main__.py`
+### 10. Telemetry quality and provenance — `sentinel/workflow.py:summarize`
+
+Reports inventory service count, number observed in traffic aggregates, observed-service fraction, input windows, reported dropped telemetry, IDS aggregate rows and reported IDS alert count. Inventory coverage is descriptive, not an availability SLO: a service may legitimately have no traffic. Canonical inventory and runbook SHA-256 hashes identify the context used with the framework version; they do not authenticate the source. Combined batches bind finding IDs to canonical traffic and IDS inputs. Traffic-only IDs are retained for compatibility.
+
+### 11. Transactional archive — `sentinel/archive.py`
+
+Stores the report JSON, escaped HTML and a content manifest as one SQLite transaction. A single-scope database rejects mismatched scopes and unknown database schemas. A content-derived record ID provides idempotency for exact report retries. A bounded read-only archive command verifies the stored manifest, scope and both artifact hashes before export. The archive has no deletion or remote API.
+
+### 12. Output — `sentinel/report.py`
+
+Creates deterministic JSON and an offline HTML dashboard, escaping displayed values and using a restrictive content security policy. Each ordinary output is written through an atomic replacement; the optional SQLite archive is the atomic bundle. Exports are projections of that verified bundle. Use a fresh protected output directory for each run.
+
+### 13. CLI — `sentinel/__main__.py`
 
 Local batch-run interface with explicit input, inventory, optional feedback and output paths. A validation or file error exits nonzero. There is no inbound HTTP server, packet interception, external client or active response API.
 
@@ -199,6 +229,86 @@ python -m sentinel --engine langgraph --inventory examples/inventory.jsonl --eve
 ```
 
 The optional integration is not part of the dependency-free tested runtime; pin and verify dependencies before use.
+
+## IDS alert analysis
+
+### Source contract
+
+The optional `--ids-alerts` JSONL input contains only aggregate alert records produced by already-authorized security products. It accepts no raw protocol content, IP addresses, arbitrary text, signatures or credentials.
+
+| Field | Type | Meaning |
+|---|---|---|
+| alert_id | Pseudonymous identifier | Unique per batch |
+| minute | UTC minute | Canonical UTC timestamp |
+| service | Pseudonymous identifier | A service in the approved inventory |
+| source_kind | Closed enum | network, endpoint, identity, application, agent |
+| category | Closed enum | access, integrity, availability, policy, other |
+| severity | Closed enum | informational, low, medium, high, critical, unknown |
+| alerts | Positive bounded integer | Count of alerts already reported by the source |
+
+Alert counts are not counts of unique attacks. Severity is recorded as supplied by the upstream system, not calculated by this code. Overlapping source observations may describe the same incident. Data gaps and repeated exports require independent handling by the export process. Service-level grouping does not claim cross-sensor causation or time-synchronized incident reconstruction.
+
+### Example demo
+
+```bash
+python -m sentinel --inventory examples/inventory.jsonl --events examples/windows.jsonl --ids-alerts examples/ids-alerts.jsonl --out reports/ids
+```
+
+The synthetic fixture contributes three alert aggregate rows and four reported alerts across two services. It creates two additional review findings. It contains no real intrusion payloads and does not generate network traffic.
+
+### Agentic IDS design
+
+```mermaid
+flowchart LR
+    A["Existing approved security products"] --> B["Authorized aggregate exporter"]
+    B --> C["Local IDS contract"]
+    D["Approved traffic aggregate"] --> E["Traffic summary"]
+    C --> F["IDS review adapter"]
+    E --> G["Deterministic triage"]
+    F --> G
+    I["Approved inventory and local runbooks"] --> H["Context retrieval"]
+    G --> H
+    H --> J["Analyst review and evaluation"]
+    J --> K["Documentation improvement queue"]
+    K --> L["Report and archive"]
+    L --> M["Human-controlled change review"]
+```
+
+| Layer | Implementation | Outside runtime |
+|---|---|---|
+| Network IDS | Approved alerts with network source kind | Sensor, signature engine and live packet processing |
+| Endpoint IDS | Approved alerts with endpoint source kind | Endpoint agent and host inspection |
+| Identity detection | Approved alerts with identity source kind | Authentication and prevention controls |
+| Application IDS | Approved alerts with application source kind | Application firewall and runtime instrumentation |
+| AI-agent IDS | Approved alerts with agent source kind | Live MCP/A2A, prompt/tool inspection or enforcement |
+| Fusion | Service-level counts and source classifications | Full incident correlation and source authentication |
+| Analyst workflow | Fixed triage, context, feedback and proposals | Human incident command and response |
+| Durable review | Local integrity-checked SQLite archive | Central auditing, backups, protected retention |
+
+The platform consumes security signals; it does not independently guarantee detection or prevention. Existing controls remain responsible for real-time protection.
+
+## Durable archive and verification
+
+Run the IDS review and persist an atomic bundle:
+
+```bash
+mkdir -p reports
+python -m sentinel --inventory examples/inventory.jsonl --events examples/windows.jsonl --ids-alerts examples/ids-alerts.jsonl --archive reports/reviews.sqlite3 --archive-scope demo --out reports/ids
+python -m sentinel.archive --database reports/reviews.sqlite3 --scope demo list
+```
+
+Use the actual record ID printed by the listing for local verification/export:
+
+```bash
+python -m sentinel.archive --database reports/reviews.sqlite3 --scope demo verify RECORD_ID
+python -m sentinel.archive --database reports/reviews.sqlite3 --scope demo export RECORD_ID --out reports/export
+```
+
+The manifest includes archive schema, approved scope, batch ID, report schema, artifact sizes and SHA-256 values. The canonical manifest's SHA-256 is the record identity. The rendered JSON/HTML are stored transactionally and a replay of the same contents inserts no duplicate. A changed report, including new feedback, creates a distinct record. This is not a signed ledger or an audit system resistant to an administrator who can replace the database.
+
+Read operations use SQLite's read-only mode. New archive files are initially created with owner-only permissions on supported hosts; an existing database must have independently verified filesystem access controls, ownership and backup policies. The parent directory must be operator-controlled. The scope field prevents accidental reuse across approved domains but is not a security isolation boundary. Use separate protected directories and databases for different authorities.
+
+See [the operations guide](docs/operations.md) for readiness gates, archive recovery and operational responsibility.
 
 ## Self-improvement and human review
 
@@ -258,7 +368,7 @@ python -m unittest discover -s tests -v
 python -m compileall -q sentinel tests
 ```
 
-Tests cover summary totals, ordering invariance, graph context, schema errors, counter bounds, duplicate windows and keys, unknown dependencies, feedback joins, HTML escaping, report persistence and the CLI. Optional LangGraph equivalence is skipped if the dependency is unavailable.
+Tests cover summary totals, ordering invariance, graph context, schema errors, counter bounds, duplicate windows and keys, unknown dependencies, feedback joins, IDS alert normalization, archive integrity, duplicate/concurrent replay, database scope mismatch, export, HTML escaping and both CLIs. Optional LangGraph equivalence is skipped if the dependency is unavailable. No live system was monitored.
 
 ## Repository structure
 
@@ -268,22 +378,27 @@ sentinel/
   __main__.py       CLI
   contracts.py      Input contracts and bounded parser
   context.py        Approved graph inventory and runbooks
+  ids.py            Upstream IDS aggregate normalization
+  archive.py        Transactional scoped artifact archive
   workflow.py       Read-only analytics and evaluation stages
   report.py         JSON and HTML review output
 tests/
   test_framework.py Regression and integration tests
+  test_ids_archive.py IDS and archive tests
 examples/
   inventory.jsonl  Synthetic service inventory
   windows.jsonl    Synthetic aggregate traffic
   feedback.jsonl   Synthetic analyst reviews
+  ids-alerts.jsonl  Synthetic upstream alert aggregates
 docs/
   architecture.md  Deployment and assurance considerations
+  operations.md    Operational readiness checklist
 Dockerfile         Non-root reference batch container
 pyproject.toml     Package metadata and optional LangGraph dependency
 ```
 
 ## Limitations
 
-This is a working offline reference framework, not a fully production-ready security platform. It doesn't provide real-time analytics, live traffic interception, application/endpoint protection, an LLM integration, semantic GraphRAG, authentication for a hosted service, automated incident response, autonomous policy deployment, live Kafka/Flink integration, or production benchmarks. Accuracy requires independently labeled data; review metrics do not establish recall or attack detection effectiveness.
+This is a working offline reference framework, not a fully production-ready security platform. It does not provide a live IDS sensor, signature-based intrusion detection, real-time prevention, live traffic interception, application/endpoint protection, an LLM integration, semantic GraphRAG, authentication for a hosted service, automated incident response, autonomous policy deployment, live Kafka/Flink integration, or production benchmarks. Accuracy requires independently labeled data; review metrics do not establish recall or attack detection effectiveness.
 
 Treat the included code and conceptual architecture as a portfolio-quality starting point that requires security review, operational integration tests, dependency verification, and environment-specific validation before any organizational deployment.
